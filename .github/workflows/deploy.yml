@@ -1,0 +1,97 @@
+name: Publicar NEXUS AI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Instalar dependencias
+        run: bun install --frozen-lockfile
+
+      - name: Preparar versao estatica
+        run: |
+          sed -i '/shellComponent: RootShell,/d' src/routes/__root.tsx
+
+          cat > vite.pages.config.ts <<'EOF'
+          import { defineConfig } from "vite";
+          import react from "@vitejs/plugin-react";
+          import tailwindcss from "@tailwindcss/vite";
+          import tsconfigPaths from "vite-tsconfig-paths";
+
+          export default defineConfig({
+            base: "/nexus-ai-lab/",
+            plugins: [react(), tailwindcss(), tsconfigPaths()],
+            build: { outDir: "dist-pages" },
+          });
+          EOF
+
+          cat > index.html <<'EOF'
+          <!doctype html>
+          <html lang="pt-BR">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title>NEXUS AI</title>
+              <link rel="icon" href="./favicon.ico">
+              <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+            </head>
+            <body>
+              <div id="root"></div>
+              <script type="module" src="/src/pages-entry.tsx"></script>
+            </body>
+          </html>
+          EOF
+
+          cat > src/pages-entry.tsx <<'EOF'
+          import React from "react";
+          import { createRoot } from "react-dom/client";
+          import { createRouter, createHashHistory, RouterProvider } from "@tanstack/react-router";
+          import { QueryClient } from "@tanstack/react-query";
+          import { routeTree } from "./routeTree.gen";
+          import "./styles.css";
+
+          const router = createRouter({
+            routeTree,
+            history: createHashHistory(),
+            context: { queryClient: new QueryClient() },
+          });
+
+          createRoot(document.getElementById("root")!).render(
+            <RouterProvider router={router} />
+          );
+          EOF
+
+      - name: Compilar site
+        run: bunx vite build --config vite.pages.config.ts
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publicar
+        id: deployment
+        uses: actions/deploy-pages@v4
